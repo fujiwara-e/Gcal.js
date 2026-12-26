@@ -1,9 +1,8 @@
 /**
  * テーブル・グラフの更新ロジック
  */
-import { fetchEvents } from '../services/calendarService.js';
+import { syncEvents } from '../services/calendarService.js';
 import {
-  insertEventsToDatabase,
   fetchEventsFromDatabase,
   replaceTasksInDatabase,
   fetchTasksFromDatabase,
@@ -82,7 +81,7 @@ export function updateGraph(screen, rightGraph, index, events, displayItems = nu
 
 export async function updateTable(auth, table, calendars, events, allEvents) {
   const tasksEnabled = loadSetting().tasksEnabled;
-  const newEvents = await fetchEvents(auth, calendars);
+  await syncEvents(auth, calendars);
   let newTasks = null;
   if (tasksEnabled) {
     try {
@@ -92,7 +91,6 @@ export async function updateTable(auth, table, calendars, events, allEvents) {
       showTaskSetupNotice(logTable);
     }
   }
-  await insertEventsToDatabase(newEvents);
   if (newTasks) {
     await replaceTasksInDatabase(newTasks);
   }
