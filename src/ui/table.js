@@ -20,8 +20,32 @@ export function createLogTable(screen) {
   return (logTable);;
 }
 
+// blessed の list は画面外の行も毎回 render する。予定一覧は 1 行 1 項目で、
+// ラベル以外の子要素は items と同じ順序なので、描画中だけ表示範囲に限定する。
+function createScheduleList(options) {
+  const list = blessed.list(options);
+  const render = list.render;
+  // 標準のラベルは scrollTo 内の scroll 通知ごとに画面全体を再描画する。
+  // キー操作側の描画時に位置だけ合わせる。
+  list.off('scroll', list._labelScroll);
+  list.render = function () {
+    if (this.hidden) return render.call(this);
+    const children = this.children;
+    const first = this.childBase;
+    const count = Math.max(0, this.height - this.iheight);
+    this._label.position.top = first - (this.screen.autoPadding ? this.itop : 0);
+    this.children = [this._label, ...this.items.slice(first, first + count)];
+    try {
+      return render.call(this);
+    } finally {
+      this.children = children;
+    }
+  };
+  return list;
+}
+
 export function createLeftTable(screen) {
-  const leftTable = blessed.list({
+  const leftTable = createScheduleList({
     keys: true,
     fg: 'white',
     tags: true,
@@ -45,7 +69,7 @@ export function createLeftTable(screen) {
 }
 
 export function createEventTable(screen) {
-  const eventTable = blessed.list({
+  const eventTable = createScheduleList({
     hidden: true,
     keys: true,
     fg: 'white',
@@ -69,7 +93,7 @@ export function createEventTable(screen) {
 }
 
 export function createLastYearTable(screen) {
-  const lastYearTable = blessed.list({
+  const lastYearTable = createScheduleList({
     hidden: true,
     keys: true,
     fg: 'white',

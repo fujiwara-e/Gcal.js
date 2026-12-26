@@ -17,6 +17,9 @@ import { filterDisplayableItems, sortItemsByStart } from '../utils/itemUtils.js'
 import { showTaskSetupNotice } from '../utils/taskNotice.js';
 import { loadSetting } from '../services/settingService.js';
 
+// 一覧を作り直すたびに displayItems も新しい配列になる。
+const graphState = new WeakMap();
+
 /**
  * グラフを更新（新しいdisplayItems構造に対応）
  * displayItemsが利用可能な場合はそれを使用し、なければ後方互換性のためeventsを使用
@@ -40,6 +43,11 @@ export function updateGraph(screen, rightGraph, index, events, displayItems = nu
   const offsetToMonday = currentDayOfWeek === 0 ? -6 : 1 - currentDayOfWeek;
   monday.setDate(monday.getDate() + offsetToMonday);
 
+  monday.setHours(0, 0, 0, 0);
+  const previous = graphState.get(rightGraph);
+  const sameList = displayItems && previous?.displayItems === displayItems;
+  if (sameList && previous.week === monday.getTime()) return;
+
   const weekDates = [];
   for (let i = 0; i < 7; i++) {
     const tempDate = new Date(monday);
@@ -48,7 +56,7 @@ export function updateGraph(screen, rightGraph, index, events, displayItems = nu
   }
 
   const filledTime = [];
-  const groupedEvents = groupEventsByDate(events);
+  const groupedEvents = sameList ? previous.groupedEvents : groupEventsByDate(events);
   weekDates.forEach(dateKey => {
     const year = Number(dateKey.split('-')[0]);
     const month = Number(dateKey.split('-')[1]);
@@ -69,6 +77,7 @@ export function updateGraph(screen, rightGraph, index, events, displayItems = nu
     filledTime.push(dayTimes);
   });
   insertDataToGraph(screen, rightGraph, filledTime, monday);
+  graphState.set(rightGraph, { displayItems, week: monday.getTime(), groupedEvents });
 }
 
 export async function updateTable(auth, table, calendars, events, allEvents) {
@@ -101,7 +110,9 @@ export async function updateTable(auth, table, calendars, events, allEvents) {
   table.setItems(formattedEvents);
   table.select(searchDisplayItemIndex(new Date(), displayItems));
   table.scrollTo(table.selected + table.height - 3);
-  table.screen.render();
+  const graph = table.screen.children.find(child => child.options.label === 'Filled Time Graph');
+  if (graph) updateGraph(table.screen, graph, table.selected, events, displayItems);
+  else table.screen.render();
 }
 
 export function updateEventsAndUI(

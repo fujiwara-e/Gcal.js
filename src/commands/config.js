@@ -4,7 +4,7 @@ import {
   fetchCalendarsFromDatabase,
 } from '../services/databaseService.js';
 import { refreshCalendarList } from '../services/calendarService.js';
-import { updateTable, updateEventsAndUI, updateGraph } from '../ui/tableUpdater.js';
+import { updateTable, updateEventsAndUI } from '../ui/tableUpdater.js';
 import { setCalendarColorMap } from '../ui/graph.js';
 import { createCalendarChoices } from '../ui/calendarChoices.js';
 
@@ -102,7 +102,6 @@ export async function configCommand(auth, screen, calendars, events, allEvents) 
       await configCalendarListInDatabase(selectedIds);
       await reloadCalendars();
       await updateTable(auth, leftTable, calendars, events, allEvents);
-      updateGraph(screen, rightGraph, leftTable.selected, events, leftTable.displayItems);
       logTable.log('Config successfully registered!');
       form.destroy();
       leftTable.focus();
