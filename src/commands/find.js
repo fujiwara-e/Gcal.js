@@ -66,7 +66,7 @@ export function findInLastYear(input, allEvents, lastYearTable, logTable, screen
   applyLastYearSort(lastYearTable, screen, `(${filteredEvents.length} results)`);
 }
 
-export function findCommand(screen, events, allEvents, args, keypressListener) {
+export function findCommand(screen, events, allEvents, args) {
   const leftTable = screen.children.find(child => child.options.label === 'Upcoming Events');
   const logTable = screen.children.find(child => child.options.label === 'Gcal.js Log');
 
@@ -132,7 +132,7 @@ export function findCommand(screen, events, allEvents, args, keypressListener) {
 
     leftTable.select(closestIndex);
     leftTable.scrollTo(Math.max(0, closestIndex - Math.floor(leftTable.height / 2)));
-    leftTable.off('keypress', keypressListener);
+    leftTable.showingSearchResults = true;
     logTable.log(`Filtered events by: ${args.join(' ')}`);
     screen.render();
     return;

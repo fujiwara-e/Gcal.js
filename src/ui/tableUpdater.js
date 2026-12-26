@@ -106,6 +106,7 @@ export async function updateTable(auth, table, calendars, events, allEvents) {
 
   const displayItems = createDisplayItems(events, new Date());
   const formattedEvents = formatDisplayItems(displayItems);
+  table.showingSearchResults = false;
   table.displayItems = displayItems;
   table.setItems(formattedEvents);
   table.select(searchDisplayItemIndex(new Date(), displayItems));
@@ -132,6 +133,7 @@ export function updateEventsAndUI(
 
   const displayItems = createDisplayItems(events, targetDate);
   const formattedEvents = formatDisplayItems(displayItems);
+  leftTable.showingSearchResults = false;
   leftTable.displayItems = displayItems;
   leftTable.setItems(formattedEvents);
   index = searchDisplayItemIndex(targetDate, displayItems);

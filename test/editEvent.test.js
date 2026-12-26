@@ -204,14 +204,14 @@ test('Escape after completing add returns to Commandline and permits retry', asy
   const layout = createLayout(calendars, events);
   createScreen.mock.restore();
   screen = layout.screen;
-  const { inputBox, keypressListener } = layout;
+  const { inputBox } = layout;
   const calendarList = screen.children.find(child => child.options.label === 'Calendar List');
   const editor = t.mock.method(screen, 'exec', (_command, _args, _options, done) => done(null, true));
   const press = (name, ch) => screen.program.emit('keypress', ch, { name, full: name });
   inputBox.on('submit', value => {
     inputBox.clearValue();
     inputBox.hide();
-    handleInput(auth, value, screen, calendars, events, events, keypressListener);
+    handleInput(auth, value, screen, calendars, events, events);
   });
   setupKeyBindings(screen, auth, calendars, events, events, inputBox);
 
