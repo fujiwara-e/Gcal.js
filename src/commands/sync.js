@@ -5,6 +5,7 @@ import { loadSetting } from '../services/settingService.js';
 export async function syncCommand(auth, screen, calendars, events, allEvents, keypressListener) {
   const leftTable = screen.children.find(child => child.options.label === 'Upcoming Events');
   const logTable = screen.children.find(child => child.options.label === 'Gcal.js Log');
+  leftTable.off('keypress', keypressListener);
   leftTable.on('keypress', keypressListener);
   try {
     await updateTable(auth, leftTable, calendars, events, allEvents);

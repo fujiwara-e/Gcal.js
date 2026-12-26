@@ -277,15 +277,8 @@ export function createLayout(calendars, events) {
   });
 
   const keypressListener = (_, key) => {
-    if (key.name === 'j' || key.name === 'k') {
-      const currentIndex = leftTable.selected;
-      // displayItems構造を使用する場合、eventsの代わりにdisplayItemsから情報を取得
-      if (leftTable.displayItems && leftTable.displayItems[currentIndex]) {
-        const item = leftTable.displayItems[currentIndex];
-        if (item.date.getDay() === 0 || item.date.getDay() === 1) {
-          updateGraph(screen, rightGraph, currentIndex, events, leftTable.displayItems);
-        }
-      }
+    if (['j', 'k', 'up', 'down'].includes(key.name)) {
+      updateGraph(screen, rightGraph, leftTable.selected, events, leftTable.displayItems);
     }
   };
 
