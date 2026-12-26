@@ -8,7 +8,7 @@ import { findCommand } from '../commands/find.js';
 import { jumpCommand } from '../commands/jump.js';
 import { updateCommand } from '../commands/update.js';
 
-export function handleInput(auth, inputBox, screen, calendars, events, allEvents, keypressListener) {
+export function handleInput(auth, inputBox, screen, calendars, events, allEvents) {
 
   const [command, ...args] = inputBox.trim().split(/\s+/);
 
@@ -28,11 +28,11 @@ export function handleInput(auth, inputBox, screen, calendars, events, allEvents
       break;
     case 'sync':
     case 's':
-      syncCommand(auth, screen, calendars, events, allEvents, keypressListener);
+      syncCommand(auth, screen, calendars, events, allEvents);
       break;
     case 'find':
     case 'f':
-      findCommand(screen, events, allEvents, args, keypressListener);
+      findCommand(screen, events, allEvents, args);
       break;
     case 'jump':
     case 'j':

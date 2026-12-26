@@ -276,7 +276,8 @@ export function createLayout(calendars, events) {
     hidden: true,
   });
 
-  const keypressListener = (_, key) => {
+  const updateGraphOnMove = (_, key) => {
+    if (leftTable.showingSearchResults) return;
     if (['j', 'k', 'up', 'down'].includes(key.name)) {
       updateGraph(screen, rightGraph, leftTable.selected, events, leftTable.displayItems);
     }
@@ -293,7 +294,7 @@ export function createLayout(calendars, events) {
   leftTable.setItems(formattedEvents);
   eventTable.setItems(currentEvents);
   const rightGraph = createGraph(screen);
-  leftTable.on('keypress', keypressListener);
+  leftTable.on('keypress', updateGraphOnMove);
   const logTable = createLogTable(screen);
   logTable.log('Welcome to Gcal.js!');
   leftTable.select(searchDisplayItemIndexOfToday(displayItems));
@@ -344,5 +345,5 @@ export function createLayout(calendars, events) {
     inputBox.focus();
     screen.render();
   });
-  return { screen, inputBox, keypressListener, lastYearTable };
+  return { screen, inputBox, lastYearTable };
 }

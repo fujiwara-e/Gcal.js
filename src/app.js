@@ -32,7 +32,7 @@ export async function runApp() {
   var events = filterDisplayableItems([...allEvents], new Date());
   sortItemsByStart(events);
 
-  const { screen, inputBox, keypressListener, lastYearTable } = createLayout(calendars, events);
+  const { screen, inputBox, lastYearTable } = createLayout(calendars, events);
   const leftTable = screen.children.find(child => child.options.label === 'Upcoming Events');
   const logTable = screen.children.find(child => child.options.label === 'Gcal.js Log');
 
@@ -56,7 +56,7 @@ export async function runApp() {
     if (handler) {
       handler(inputValue);
     } else {
-      handleInput(auth, inputValue, screen, calendars, events, allEvents, keypressListener);
+      handleInput(auth, inputValue, screen, calendars, events, allEvents);
     }
 
     screen.render();
