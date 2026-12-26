@@ -5,10 +5,7 @@ import {
   insertCalendarListToDatabase,
   fetchCalendarsFromDatabase,
   hasCalendarListCache,
-  setSyncTokenInDatabase,
-  ensureDescriptionColumn,
-  ensureItemTypeColumn,
-  deleteEventsFromDatabase,
+  applyEventSync,
   insertEventsToDatabase,
   fetchEventsFromDatabase,
 } from './databaseService.js';
@@ -42,73 +39,44 @@ export async function fetchCalendars(auth) {
   return calendars;
 }
 
-/**
- * Lists events on specified calendars within a given date range.
- *
- * @param {google.calendar_v3.Calendar} client The google API client.
- * @param {Date} startTime The start date of fetching events.
- * @param {Date} endtime The end date of fetching events.
- * @param {Object} calendar The set of calendar ID and summary.
- * @return {Promise<Array[Event]>} List of events.
- */
-export async function fetchEventFromCalendar(client, calendar) {
-  const params = {
-    calendarId: calendar.id,
-    singleEvents: true,
-    maxResults: 2500,
-  };
-  if (calendar.syncToken !== null) {
-    params.syncToken = calendar.syncToken;
-  }
-  try {
-    const res = await client.events.list(params);
-    const events = res.data.items;
-    if (res.data.nextSyncToken) {
-      calendar.syncToken = res.data.nextSyncToken;
-      await setSyncTokenInDatabase(calendar);
-      const deletedEvents = res.data.items.filter(event => event.status === 'cancelled');
-      await deleteEventsFromDatabase(deletedEvents);
-      const validEvents = events.filter(event => event.status === 'confirmed');
-      return validEvents.map(event => Event.fromGAPIEvent(event, calendar.id, calendar.summary));
-    }
-    return events.map(event => Event.fromGAPIEvent(event, calendar.id, calendar.summary));
-  } catch (err) {
-    if (err.code === 410) {
-      const allRequestParams = {
-        calendarId: calendar.id,
-        singleEvents: true,
-        maxResults: 2500,
-      };
-      const allRes = await client.events.list(allRequestParams);
-      if (allRes.data.nextSyncToken) {
-        calendar.syncToken = allRes.data.nextSyncToken;
-        await setSyncTokenInDatabase(calendar);
+async function fetchPages(client, calendar, syncToken, { recovering = false } = {}) {
+  const params = { calendarId: calendar.id, singleEvents: true, maxResults: 2500 };
+  if (syncToken) params.syncToken = syncToken;
+  const events = [];
+  const deletedIds = [];
+  let pageToken;
+  while (true) {
+    const { data } = await client.events.list({ ...params, pageToken });
+    for (const item of data.items ?? []) {
+      if (item.status === 'cancelled') {
+        deletedIds.push(item.id);
+      } else if (recovering || item.status === 'confirmed') {
+        events.push(Event.fromGAPIEvent(item, calendar.id, calendar.summary));
       }
-      const allEvents = allRes.data.items;
-      return allEvents.map(event => Event.fromGAPIEvent(event, calendar.id, calendar.summary));
     }
-    console.error('The API returned an error: ' + err);
+    pageToken = data.nextPageToken;
+    if (!pageToken) return { events, deletedIds, nextToken: data.nextSyncToken };
   }
 }
 
-/**
- * Lists events on specified calendars within a given date range.
- *
- * @param {google.auth.OAuth2} auth An authorized OAuth2 client.
- * @param {Array<String>?} calendarIDs IDs of calendars to fetch events. If not specified, fetch events from all calendars.
- * @param {Date} startTime The start date of fetching events.
- * @param {Date} endtime The end date of fetching events.
- * @return {Promise<Array[Event]>} List of events.
- */
-export async function fetchEvents(auth, calendars) {
-  const client = createCalendarClient({ version: 'v3', auth });
-  const fetchPromises = [];
-  for (const calendar of calendars) {
-    fetchPromises.push(fetchEventFromCalendar(client, calendar));
+async function fetchCalendarChanges(client, calendar) {
+  const previousToken = calendar.syncToken ?? null;
+  try {
+    const page = await fetchPages(client, calendar, previousToken);
+    return { calendar, previousToken, ...page };
+  } catch (err) {
+    if (err.code !== 410 || !previousToken) throw err;
+    // Discard partial deltas. Only replace this calendar after a complete resync.
+    const page = await fetchPages(client, calendar, null, { recovering: true });
+    if (!page.nextToken) throw new Error('Missing sync token after full calendar refresh');
+    return { calendar, previousToken, ...page, replace: true };
   }
+}
 
-  const events = await Promise.all(fetchPromises);
-  return events.flat();
+export async function syncEvents(auth, calendars) {
+  const client = createCalendarClient({ version: 'v3', auth });
+  const changes = await Promise.all(calendars.map(calendar => fetchCalendarChanges(client, calendar)));
+  await applyEventSync(changes);
 }
 
 export async function fetchEventsForExport(auth, calendars, startDate, endDate) {
@@ -158,16 +126,13 @@ export async function initializeCalendars(auth) {
   } else {
     // A previous first run may have saved the list before creating Events.
     await insertEventsToDatabase([]);
-    await ensureDescriptionColumn();
-    await ensureItemTypeColumn();
   }
   return fetchCalendarsFromDatabase();
 }
 
 export async function initializeEvents(auth, calendars) {
   console.log('Fetching events...');
-  const rawEvents = await fetchEvents(auth, calendars);
-  await insertEventsToDatabase(rawEvents);
+  await syncEvents(auth, calendars);
   const events = await fetchEventsFromDatabase(calendars);
   return events;
 }

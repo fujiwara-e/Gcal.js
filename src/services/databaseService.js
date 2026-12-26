@@ -3,97 +3,33 @@ import { Calendar } from '../models/calendar.js';
 import { Event } from '../models/event.js';
 import Task from '../models/task.js';
 
-const createEventsTable =
-  "CREATE TABLE IF NOT EXISTS Events (id TEXT PRIMARY KEY, start TEXT, end TEXT, summary TEXT, description TEXT, calendarId TEXT, calendarName TEXT, itemType TEXT DEFAULT 'event', allDay BOOLEAN)";
+const createEventsTable = `CREATE TABLE IF NOT EXISTS Events (
+  id TEXT, start TEXT, end TEXT, summary TEXT, description TEXT, calendarId TEXT,
+  calendarName TEXT, itemType TEXT DEFAULT 'event', allDay BOOLEAN,
+  PRIMARY KEY (calendarId, id)
+)`;
 
-export async function mergeDuplicateEvents() {
-  const db = new sqlite3.Database('./db/Gcal.db');
-
+async function ensureEventsSchema(db) {
+  await runQuery(db, 'BEGIN IMMEDIATE');
   try {
-    const duplicates = await allQuery(
-      db,
-      `
-      SELECT id, COUNT(*) as count
-      FROM Events
-      GROUP BY id
-      HAVING count > 1
-    `
-    );
-
-    if (duplicates.length > 0) await ensureAllDayColumn(db);
-
-    for (const duplicate of duplicates) {
-      const { id } = duplicate;
-
-      const events = await allQuery(
-        db,
-        `
-        SELECT *
-        FROM Events
-        WHERE id = ?
-      `,
-        [id]
-      );
-
-      const mergedEvent = events.reduce((latest, current) => {
-        const latestDate = latest.start ? new Date(latest.start) : new Date(0);
-        const currentDate = current.start ? new Date(current.start) : new Date(0);
-
-        return currentDate >= latestDate ? current : latest;
-      }, {});
-
-      await runQuery(db, `DELETE FROM Events WHERE id = ?`, [id]);
-
-      await runQuery(
-        db,
-        `
-        INSERT INTO Events (id, start, end, summary, description, calendarId, calendarName, itemType, allDay)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `,
-        [
-          id,
-          mergedEvent.start,
-          mergedEvent.end,
-          mergedEvent.summary,
-          mergedEvent.description,
-          mergedEvent.calendarId,
-          mergedEvent.calendarName,
-          mergedEvent.itemType || 'event',
-          mergedEvent.allDay ?? null,
-        ]
-      );
+    await runQuery(db, createEventsTable);
+    const columns = await allQuery(db, 'PRAGMA table_info(Events)');
+    const hasCompositeKey =
+      columns.some(column => column.name === 'calendarId' && column.pk === 1) &&
+      columns.some(column => column.name === 'id' && column.pk === 2);
+    if (!hasCompositeKey) {
+      // Older caches may lack description, itemType or allDay. Copy by name
+      // so missing fields receive their defaults regardless of column order.
+      const names = columns.map(({ name }) => `"${name.replaceAll('"', '""')}"`).join(', ');
+      await runQuery(db, 'ALTER TABLE Events RENAME TO Events_legacy');
+      await runQuery(db, createEventsTable);
+      await runQuery(db, `INSERT INTO Events (${names}) SELECT ${names} FROM Events_legacy`);
+      await runQuery(db, 'DROP TABLE Events_legacy');
     }
+    await runQuery(db, 'COMMIT');
   } catch (err) {
-    console.error('Error merging duplicate events:', err);
+    await runQuery(db, 'ROLLBACK');
     throw err;
-  } finally {
-    db.close();
-  }
-}
-
-export async function ensureDescriptionColumn() {
-  const db = new sqlite3.Database('./db/Gcal.db');
-  try {
-    const result = await allQuery(db, 'PRAGMA table_info(Events)');
-    const columns = result.map(row => row.name);
-    if (!columns.includes('description')) {
-      await runQuery(db, 'ALTER TABLE Events ADD COLUMN description TEXT');
-    }
-  } finally {
-    db.close();
-  }
-}
-
-export async function ensureItemTypeColumn() {
-  const db = new sqlite3.Database('./db/Gcal.db');
-  try {
-    const result = await allQuery(db, 'PRAGMA table_info(Events)');
-    const columns = result.map(row => row.name);
-    if (!columns.includes('itemType')) {
-      await runQuery(db, "ALTER TABLE Events ADD COLUMN itemType TEXT DEFAULT 'event'");
-    }
-  } finally {
-    db.close();
   }
 }
 
@@ -156,25 +92,6 @@ function runQuery(db, query, params = []) {
   });
 }
 
-export async function setSyncTokenInDatabase(calendar) {
-  const db = new sqlite3.Database('./db/Gcal.db');
-  await runQuery(db, 'UPDATE Calendars SET syncToken = ? WHERE id = ?', [
-    calendar.syncToken,
-    calendar.id,
-  ]);
-  await new Promise((resolve, reject) => {
-    db.close(err => {
-      if (err) {
-        console.error('Error closing database:', err.message);
-        reject(err);
-      } else {
-        // console.log("Database connection closed.");
-        resolve();
-      }
-    });
-  });
-}
-
 export async function configCalendarListInDatabase(calendarIDs) {
   const db = new sqlite3.Database('./db/Gcal.db');
 
@@ -200,14 +117,10 @@ export async function configCalendarListInDatabase(calendarIDs) {
     });
   });
 }
-export async function deleteEventsFromDatabase(events) {
-  const db = new sqlite3.Database('./db/Gcal.db');
-  await runQuery(db, createEventsTable);
-  if (events.length > 0) {
-    const deletePromises = events.map(event =>
-      runQuery(db, 'DELETE FROM Events WHERE id = ?', [event.id])
-    );
-    await Promise.all(deletePromises);
+
+async function deleteEventIds(db, calendarId, ids) {
+  for (const id of ids) {
+    await runQuery(db, 'DELETE FROM Events WHERE calendarId = ? AND id = ?', [calendarId, id]);
   }
 }
 
@@ -292,79 +205,38 @@ export async function insertCalendarListToDatabase(
   }
 }
 
-async function ensureAllDayColumn(db) {
-  const hasColumn = async () =>
-    (await allQuery(db, 'PRAGMA table_info(Events)')).some(column => column.name === 'allDay');
-  if (await hasColumn()) return;
-
-  try {
-    await runQuery(db, 'ALTER TABLE Events ADD COLUMN allDay BOOLEAN');
-  } catch (err) {
-    // A concurrent writer may have added the column after the first check.
-    if (!(await hasColumn())) throw err;
+async function upsertEvents(db, events) {
+  for (const event of events) {
+    await runQuery(
+      db,
+      `INSERT INTO Events (id, start, end, summary, description, calendarId, calendarName, itemType, allDay)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(calendarId, id) DO UPDATE SET
+         start = excluded.start, end = excluded.end, summary = excluded.summary,
+         description = excluded.description, calendarName = excluded.calendarName,
+         itemType = excluded.itemType, allDay = excluded.allDay`,
+      [
+        event.id,
+        event.start.toISOString(),
+        event.end.toISOString(),
+        event.summary,
+        event.description,
+        event.calendarId,
+        event.calendarName,
+        event.itemType || 'event',
+        event.allDay ?? null,
+      ]
+    );
   }
 }
 
 export async function insertEventsToDatabase(events) {
   const db = new sqlite3.Database('./db/Gcal.db');
-
   try {
-    await runQuery(db, createEventsTable);
-    await ensureAllDayColumn(db);
-
-    if (events.length > 0) {
-      for (const event of events) {
-        const existing = await allQuery(db, 'SELECT id FROM Events WHERE id = ?', [event.id]);
-
-        if (existing.length === 0) {
-          await runQuery(
-            db,
-            'INSERT INTO Events (id, start, end, summary, description, calendarId, calendarName, itemType, allDay) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [
-              event.id,
-              event.start.toISOString(),
-              event.end.toISOString(),
-              event.summary,
-              event.description,
-              event.calendarId,
-              event.calendarName,
-              event.itemType || 'event',
-              event.allDay ?? null,
-            ]
-          );
-        } else {
-          await runQuery(
-            db,
-            'UPDATE Events SET start = ?, end = ?, summary = ?, description = ?, calendarId = ?, calendarName = ?, itemType = ?, allDay = ? WHERE id = ?',
-            [
-              event.start.toISOString(),
-              event.end.toISOString(),
-              event.summary,
-              event.description,
-              event.calendarId,
-              event.calendarName,
-              event.itemType || 'event',
-              event.allDay ?? null,
-              event.id,
-            ]
-          );
-        }
-      }
-    }
-  } catch (err) {
-    console.error('Error inserting events:', err);
-    throw err;
+    await ensureEventsSchema(db);
+    await upsertEvents(db, events);
   } finally {
-    await new Promise((resolve, reject) => {
-      db.close(err => {
-        if (err) {
-          console.error('Error closing database:', err.message);
-          reject(err);
-        } else {
-          resolve();
-        }
-      });
-    });
+    await closeDatabase(db);
   }
 }
 
@@ -592,4 +464,40 @@ export async function fetchTasksFromDatabase() {
   });
 
   return tasks;
+}
+
+// All network requests finish before the write lock is acquired.
+export async function applyEventSync(changes) {
+  const db = new sqlite3.Database('./db/Gcal.db');
+  try {
+    await ensureEventsSchema(db);
+    await runQuery(db, 'BEGIN IMMEDIATE');
+    try {
+      for (const { calendar, previousToken, nextToken, replace, events, deletedIds } of changes) {
+        if (replace) {
+          await runQuery(db, 'DELETE FROM Events WHERE calendarId = ?', [calendar.id]);
+        } else {
+          await deleteEventIds(db, calendar.id, deletedIds);
+        }
+        await upsertEvents(db, events);
+        if (nextToken) {
+          // A concurrent sync may have committed while we fetched the pages.
+          const result = await runQuery(db,
+            'UPDATE Calendars SET syncToken = ? WHERE id = ? AND syncToken IS ?',
+            [nextToken, calendar.id, previousToken]
+          );
+          if (!result.changes) throw new Error('Calendar changed during sync');
+        }
+      }
+      await runQuery(db, 'COMMIT');
+    } catch (err) {
+      await runQuery(db, 'ROLLBACK');
+      throw err;
+    }
+    for (const { calendar, nextToken } of changes) {
+      if (nextToken) calendar.syncToken = nextToken;
+    }
+  } finally {
+    await closeDatabase(db);
+  }
 }
