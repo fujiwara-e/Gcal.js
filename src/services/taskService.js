@@ -13,24 +13,33 @@ function createTasksClient(auth) {
   return createTasksApi({ version: 'v1', auth });
 }
 
+async function listAllPages(resource, params = {}) {
+  const items = [];
+  let pageToken;
+  do {
+    const { data } = await resource.list({ ...params, pageToken });
+    items.push(...(data.items || []));
+    pageToken = data.nextPageToken;
+  } while (pageToken);
+  return items;
+}
+
 export async function fetchTaskLists(auth) {
   const tasksClient = createTasksClient(auth);
-  const res = await tasksClient.tasklists.list();
-  return res.data.items || [];
+  return listAllPages(tasksClient.tasklists);
 }
 
 export async function fetchTasks(auth) {
   const tasksClient = createTasksClient(auth);
-  const taskLists = await fetchTaskLists(auth);
+  const taskLists = await listAllPages(tasksClient.tasklists);
   const taskPromises = taskLists.map(async taskList => {
-    const res = await tasksClient.tasks.list({
+    const items = await listAllPages(tasksClient.tasks, {
       tasklist: taskList.id,
       showCompleted: true,
       showHidden: true,
       showDeleted: false,
     });
 
-    const items = res.data.items || [];
     return items.map(task => Task.fromGAPITask(task, taskList.id, taskList.title));
   });
 
